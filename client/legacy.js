@@ -71,6 +71,7 @@ function completed(b){return !b.buildEnd || b.buildEnd<=Date.now()}
 
 const sprites={};
 const art = {
+  conifer:'world/conifer',mixed:'world/mixed',deciduous:'world/deciduous',meadow:'world/meadow',earth:'world/earth',field:'world/field',
   traveler:'base/expedition-scout',
   site:'construction/site', hammer:'construction/hammer', saw:'construction/saw', clock:'construction/clock', canteen:'base/canteen', hq:'base/hq', tower:'base/watchtower', trap:'base/barricade',
   farm:'base/garden', scrap:'base/workshop', house:'base/barracks', wall:'base/fence',
@@ -593,35 +594,26 @@ function worldCanvasDraw(){
  const tw=43*worldScale,th=22*worldScale,originX=width/2+worldPan.x,originY=height*.40+worldPan.y;
  function pt(x,y){return [originX+(x-y)*tw/2,originY+(x+y)*th/2]}
  function tile(x,y,color){let [px,py]=pt(x,y);c.fillStyle=color;c.beginPath();c.moveTo(px,py-th/2);c.lineTo(px+tw/2,py);c.lineTo(px,py+th/2);c.lineTo(px-tw/2,py);c.closePath();c.fill();c.strokeStyle='rgba(218,219,181,.20)';c.lineWidth=.7;c.stroke()}
- for(let y=-24;y<25;y++)for(let x=-24;x<25;x++){
-  const h=worldHash(x,y),r=worldHash(x+90,y+90);
-  const road=Math.abs(x-y+3)<1.3||Math.abs(x+8)<1&&y>0&&y<14;
-  const urban=region({x,y}).name==='Руины';
-  const farm=x< -5&&y>2&&y<12;
-  const color=road?'#817a60':urban?(h>.5?'#565f4b':'#4e5b48'):farm?'#626746':h>.72?'#36573d':h>.38?'#3c5e43':'#476a48';
-  tile(x,y,color);
-  let [px,py]=pt(x,y);
-  if(px< -30||px>width+30||py< -50||py>height+50)continue;
-  if(!road&&!urban&&h>.61&&r>.22){
-   const sz=(8+worldHash(x+12,y)*12)*worldScale;
-   if (paintSprite(c,h>.83?'spruce':'pine',px,py,sz*1.3)) continue;
-   c.fillStyle='#192e25';c.fillRect(px-1.5*worldScale,py-sz*.55,3*worldScale,sz*.65);
-   c.fillStyle=h>.83?'#244e35':'#1b4432';
-   c.beginPath();c.moveTo(px,py-sz*1.7);c.lineTo(px-sz*.55,py-sz*.35);c.lineTo(px+sz*.55,py-sz*.35);c.closePath();c.fill();
-  }else if(urban&&h>.43){
-   const bh=(9+worldHash(x+2,y+4)*24)*worldScale;
-   if (paintSprite(c,'warehouse',px,py,bh*1.4)) continue;
-   c.fillStyle='#393d36';c.fillRect(px-8*worldScale,py-bh,16*worldScale,bh);
-   c.fillStyle='#737466';c.beginPath();c.moveTo(px-8*worldScale,py-bh);c.lineTo(px,py-bh-5*worldScale);c.lineTo(px+8*worldScale,py-bh);c.lineTo(px,py-bh+4*worldScale);c.fill();
-  }
+ c.imageSmoothingQuality='high';
+ for(let y=-24;y<=24;y++)for(let x=-24;x<=24;x++){
+   const [px,py]=pt(x,y);
+   if(px < -tw || px>width+tw || py < -th || py>height+3*th)continue;
+   const {tile:key}=region({x,y});
+   tile(x,y,key==='road'?'#776f58':key==='urban'?'#505548':'#555c43');
+   const img=sprites[key];
+   if(img?.naturalWidth){
+     c.drawImage(img,px-tw/2,py-th*.75,tw,th*1.25);
+     c.strokeStyle='rgba(227,222,188,.34)';c.lineWidth=.75;c.stroke();
+   }else if(key==='urban'&&worldHash(x,y)>.55){
+     paintSprite(c,'warehouse',px,py,(12+worldHash(x+2,y)*12)*worldScale);
+   }
  }
-
  // Threat zones and selected route are rendered beneath interactive landmarks.
  function ellipse(cx,cy,rx,ry,color){const [px,py]=pt(cx,cy);c.beginPath();c.ellipse(px,py,rx*tw,ry*th,0,0,Math.PI*2);c.fillStyle=color;c.fill()}
  ellipse(7,4,4.5,6,'#aa43302b');
  ellipse(8,-7,3,4,'#a3444036');
  ellipse(-8,7,3,4,'#c9a94c19');
- if(selectedCell)tile(selectedCell.x,selectedCell.y,'#ddb15aa8');
+ if(selectedCell){tile(selectedCell.x,selectedCell.y,'#dfba633a');c.strokeStyle='#ffe6a2';c.lineWidth=2;c.stroke()}
  const knownSites=registerSites();
  for(const key of new Set([...Object.keys(knownSites),...(state.world.posts||[])])){const [x,y]=key.split(',').map(Number);const [px,py]=pt(x,y);paintSprite(c,knownSites[key]||'tower',px,py+3*worldScale,24*worldScale)}
  const homePos=pt(-1,1);paintSprite(c,'hq',homePos[0],homePos[1]+3*worldScale,28*worldScale);
