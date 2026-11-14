@@ -595,14 +595,16 @@ function worldCanvasDraw(){
  function pt(x,y){return [originX+(x-y)*tw/2,originY+(x+y)*th/2]}
  function tile(x,y,color){let [px,py]=pt(x,y);c.fillStyle=color;c.beginPath();c.moveTo(px,py-th/2);c.lineTo(px+tw/2,py);c.lineTo(px,py+th/2);c.lineTo(px-tw/2,py);c.closePath();c.fill();c.strokeStyle='rgba(218,219,181,.20)';c.lineWidth=.7;c.stroke()}
  c.imageSmoothingQuality='high';
- for(let y=-24;y<=24;y++)for(let x=-24;x<=24;x++){
+ for(let depth=-48;depth<=48;depth++)for(let x=Math.max(-24,depth-24);x<=Math.min(24,depth+24);x++){
+   const y=depth-x;
    const [px,py]=pt(x,y);
    if(px < -tw || px>width+tw || py < -th || py>height+3*th)continue;
    const {tile:key}=region({x,y});
    tile(x,y,key==='road'?'#776f58':key==='urban'?'#505548':'#555c43');
    const img=sprites[key];
    if(img?.naturalWidth){
-     c.drawImage(img,px-tw/2,py-th*.75,tw,th*1.25);
+     const height=th*img.naturalHeight/128;
+     c.drawImage(img,px-tw/2,py+th/2-height,tw,height);
      c.strokeStyle='rgba(227,222,188,.34)';c.lineWidth=.75;c.stroke();
    }else if(key==='urban'&&worldHash(x,y)>.55){
      paintSprite(c,'warehouse',px,py,(12+worldHash(x+2,y)*12)*worldScale);
