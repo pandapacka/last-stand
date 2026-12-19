@@ -36,3 +36,38 @@ test('save migration preserves unknown fields and falls back past broken slots',
     assert.equal(slots.get(key),JSON.stringify(old));
   }
 });
+
+test('large buildings reserve their full square and respect the fence',async()=>{
+  const {span,covers,placementError,fitExistingBuildings}=await import('./shelter.ts');
+  const hq={t:'hq',x:5,y:4};
+  const s={...state(),buildings:[hq]};
+  for(let y=4;y<7;y++)for(let x=5;x<8;x++)assert.equal(placementError(s,{x,y,t:'tower'}),'Клетка занята');
+  for(const t of ['farm','house','scrap']){
+    assert.equal(span(t),2);
+    assert.equal(placementError(s,{x:4,y:3,t}),'Клетка занята');
+    assert.equal(placementError(s,{x:9,y:7,t}),'');
+    assert.equal(placementError(s,{x:22,y:15,t}),'');
+    assert.equal(placementError(s,{x:23,y:15,t}),'Постройте внутри ограды');
+    assert.equal(placementError(s,{x:35,y:23,t:'tower'}),'');
+    assert.equal(placementError(s,{x:36,y:23,t:'tower'}),'За пределами карты');
+  }
+  const old=[hq,{t:'farm',x:6,y:5,buildEnd:123}];
+  fitExistingBuildings(old);
+  assert.equal(old[1].buildEnd,123);
+  for(let y=4;y<7;y++)for(let x=5;x<8;x++)assert.equal(covers(old[1],x,y),false);
+  const migrated=structuredClone(old);
+  fitExistingBuildings(old);
+  assert.deepEqual(old,migrated);
+});
+
+test('relocate allows partial self-overlap and preserves resources and deadlines',async()=>{
+  const {relocate}=await import('../server/construction.ts');
+  const hq={t:'hq',x:5,y:4,buildEnd:123};
+  const tower={t:'tower',x:9,y:4};
+  const s={food:0,wood:0,metal:0,buildings:[hq,tower]};
+  assert.equal(relocate(s,hq,{t:'hq',x:6,y:4}),'');
+  assert.equal(hq.buildEnd,123);
+  const moved=structuredClone(s);
+  assert.ok(relocate(s,hq,{t:'hq',x:7,y:4}));
+  assert.deepEqual(s,moved);
+});
