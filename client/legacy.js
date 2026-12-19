@@ -9,10 +9,10 @@ import {enqueueDish,finishDishes,settleWorkshops} from '../server/production.ts'
 import {readSave,saveKey} from './storage.ts';
 import Phaser from 'phaser';
 import {Shelter,cellAt,point} from './Shelter.ts';
-import {construct} from '../server/construction.ts';
-import {constructionError} from '../shared/shelter.ts';
+import {construct,relocate} from '../server/construction.ts';
+import {placementError,shelterWidth as W,shelterHeight as H,span,covers,fitExistingBuildings,constructionError} from '../shared/shelter.ts';
 
-const C=document.getElementById('game'),W=24,H=16,S=50;const defs={tower:{name:'Башня',icon:'🎯',cost:[0,35,25]},trap:{name:'Ловушка',icon:'🪤',cost:[0,15,5]},farm:{name:'Ферма',icon:'🌱',cost:[0,30,0]},scrap:{name:'Мастерская',icon:'🔧',cost:[0,25,15]},house:{name:'Жильё',icon:'🏠',cost:[20,40,0]},wall:{name:'Баррикада',icon:'🧱',cost:[0,15,0]},remove:{name:'Убрать',icon:'✖',cost:[0,0,0]}};let selected='tower',state;const initialSettlers=()=>[{id:1,name:'Анна',role:'Фельдшер',skill:2,health:100,status:'дома'},{id:2,name:'Виктор',role:'Механик',skill:3,health:100,status:'дома'},{id:3,name:'Марина',role:'Агроном',skill:2,health:100,status:'дома'},{id:4,name:'Егор',role:'Охотник',skill:7,health:100,status:'дома'},{id:5,name:'Лена',role:'Разведчица',skill:6,health:100,status:'дома'}];const seed=()=>({day:1,food:120,wood:160,metal:90,people:5,hp:100,settlers:initialSettlers(),expeditions:[],log:[],buildings:[{x:6,y:5,t:'hq'},{x:5,y:4,t:'farm'},{x:8,y:5,t:'house'},{x:7,y:7,t:'scrap'},{x:3,y:4,t:'tower'},{x:12,y:6,t:'trap'}],zombies:[],wave:0});
+const C=document.getElementById('game'),S=50;const defs={tower:{name:'Башня',icon:'🎯',cost:[0,35,25]},trap:{name:'Ловушка',icon:'🪤',cost:[0,15,5]},farm:{name:'Ферма',icon:'🌱',cost:[0,30,0]},scrap:{name:'Мастерская',icon:'🔧',cost:[0,25,15]},house:{name:'Жильё',icon:'🏠',cost:[20,40,0]},wall:{name:'Баррикада',icon:'🧱',cost:[0,15,0]},remove:{name:'Убрать',icon:'✖',cost:[0,0,0]}};let selected='tower',state;const initialSettlers=()=>[{id:1,name:'Анна',role:'Фельдшер',skill:2,health:100,status:'дома'},{id:2,name:'Виктор',role:'Механик',skill:3,health:100,status:'дома'},{id:3,name:'Марина',role:'Агроном',skill:2,health:100,status:'дома'},{id:4,name:'Егор',role:'Охотник',skill:7,health:100,status:'дома'},{id:5,name:'Лена',role:'Разведчица',skill:6,health:100,status:'дома'}];const seed=()=>({day:1,food:120,wood:160,metal:90,people:5,hp:100,settlers:initialSettlers(),expeditions:[],log:[],buildings:[{x:6,y:5,t:'hq'},{x:5,y:4,t:'farm'},{x:8,y:5,t:'house'},{x:7,y:7,t:'scrap'},{x:3,y:4,t:'tower'},{x:12,y:6,t:'trap'}],zombies:[],wave:0});
 const activeKey=sessionStorage.getItem('activeShelter')||'-1,1';
 const [homeX,homeY]=activeKey.split(',').map(Number);
 const origin={x:homeX,y:homeY};
@@ -58,7 +58,9 @@ function registerSites(){
 }
 try{state=slot===saveKey?readSave(localStorage)||seed():JSON.parse(localStorage.getItem(slot)||'null');
  if(!state)state=emptySettlement()
-}catch{state=seed()}if(!Array.isArray(state.settlers)){state.settlers=initialSettlers();state.expeditions=[];state.log=[];state.people=state.settlers.length}state.expeditions ||= [];state.log ||= [];const inside=(x,y)=>x>=4&&x<=10&&y>=3&&y<=8;const occupied=(x,y)=>state.buildings.some(b=>b.x===x&&b.y===y);const $=id=>document.getElementById(id);const save=()=>{try{localStorage.setItem(slot,JSON.stringify(state))}catch{}};const msg=t=>$('message').textContent=t;function renderUI(){state.people=localResidents().length;for(let k of ['food','wood','metal','people','hp'])$(k).textContent=state[k];$('day').textContent='День '+state.day;$('wave').textContent=state.wave?'Набегов: '+state.wave:'Угроза: низкая';document.querySelectorAll('.tool').forEach(el=>el.classList.toggle('active',el.dataset.t===selected))}let zoom=1,panX=0,panY=0,preview=null;
+}catch{state=seed()}
+fitExistingBuildings(state.buildings);
+if(!Array.isArray(state.settlers)){state.settlers=initialSettlers();state.expeditions=[];state.log=[];state.people=state.settlers.length}state.expeditions ||= [];state.log ||= [];const occupied=(x,y)=>state.buildings.some(b=>covers(b,x,y));const $=id=>document.getElementById(id);const save=()=>{try{localStorage.setItem(slot,JSON.stringify(state))}catch{}};const msg=t=>$('message').textContent=t;function renderUI(){state.people=localResidents().length;for(let k of ['food','wood','metal','people','hp'])$(k).textContent=state[k];$('day').textContent='День '+state.day;$('wave').textContent=state.wave?'Набегов: '+state.wave:'Угроза: низкая';document.querySelectorAll('.tool').forEach(el=>el.classList.toggle('active',el.dataset.t===selected))}let zoom=1,panX=0,panY=0,preview=null;
 defs.canteen={name:'Столовая',icon:'🍲',cost:[0,45,15]};
 if (!state.canteenPlaced) {
   let tile;
@@ -71,12 +73,15 @@ function completed(b){return !b.buildEnd || b.buildEnd<=Date.now()}
 
 const sprites={};
 const art = {
-  conifer:'world/conifer',mixed:'world/mixed',deciduous:'world/deciduous',meadow:'world/meadow',earth:'world/earth',field:'world/field',
+  conifer:'world/conifer',mixed:'world/mixed',deciduous:'world/deciduous',meadow:'world/meadow',earth:'world/earth',field:'world/field',road:'world/road',urban:'world/urban',
   traveler:'base/expedition-scout',
   site:'construction/site', hammer:'construction/hammer', saw:'construction/saw', clock:'construction/clock', canteen:'base/canteen', hq:'base/hq', tower:'base/watchtower', trap:'base/barricade',
   farm:'base/garden', scrap:'base/workshop', house:'base/barracks', wall:'base/fence',
   spruce:'nature/spruce', pine:'nature/pine', warehouse:'base/warehouse', grass:'nature/grass'
 };
+for(const key of ['hill','mountain','highrise-0','highrise-1','highrise-2',...['river','ravine'].flatMap(type=>['ns','ew','ne','nw','se','sw'].map(turn=>type+'-'+turn))]){
+ art[key]='world/'+key;
+}
 for(const [key,path] of Object.entries(art)){
  const image=sprites[key]=new Image();
  image.onload=()=>{if(activeTab==='world')worldCanvasDraw()};
@@ -90,19 +95,50 @@ function paintSprite(context,key,x,y,width) {
   return true;
 }
 function pt(x,y){const p=point(x,y);return [p.x,p.y]}
-function draw(){positionBuildingWheel()}
+function draw(){positionBuildingWheel();positionPlacementArrows()}
+function positionPlacementArrows(){
+ const controls=$('placementArrows');
+ controls.hidden=!preview;
+ if(!preview)return;
+ const board=C.parentElement.getBoundingClientRect(), canvas=C.getBoundingClientRect();
+ const center=(span(preview.t)-1)/2;
+ const [x,y]=pt(preview.x+center,preview.y+center);
+ const scale=zoom*canvas.width/800;
+ controls.style.left=canvas.left-board.left+((x-400)*zoom+400+panX)*canvas.width/800+'px';
+ controls.style.top=canvas.top-board.top+((y-225)*zoom+225+panY)*canvas.height/640+'px';
+ for(const button of controls.children){
+   const dx=Number(button.dataset.x),dy=Number(button.dataset.y);
+   button.style.left=(dx-dy)*Math.max(30,(span(preview.t)*27+8)*scale)+'px';
+   button.style.top=(dx+dy)*Math.max(25,(span(preview.t)*13.5+6)*scale)-9*scale+'px';
+   button.disabled=preview.x+dx<0||preview.x+dx+span(preview.t)>W||preview.y+dy<0||preview.y+dy+span(preview.t)>H;
+ }
+}
+$('placementArrows').onclick=event=>{
+ const button=event.target.closest('button');
+ if(!preview||!button||button.disabled)return;
+ preview.x+=Number(button.dataset.x);
+ preview.y+=Number(button.dataset.y);
+ syncPreview();
+};
 function worldPointerPosition(e){
  const r=C.getBoundingClientRect();
  return {x:((e.clientX-r.left)/r.width*800-400-panX)/zoom+400,y:((e.clientY-r.top)/r.height*640-225-panY)/zoom+225};
 }
 function hit(e){const p=worldPointerPosition(e);return cellAt(p.x,p.y)}
-function update(){renderUI();draw();save()}for(let [t,d] of Object.entries(defs)){let el=document.createElement('button');el.className='tool';el.dataset.t=t;el.innerHTML=`<span>${d.icon}</span>${d.name}<small>${d.cost[0]?'🥫'+d.cost[0]+' ':''}${d.cost[1]?'🪵'+d.cost[1]+' ':''}${d.cost[2]?'⚙️'+d.cost[2]:''}</small>`;el.onclick=()=>{selected=t;preview=null;syncPreview();renderUI();msg('Выбрано: '+d.name+'. Нажми на клетку для предпросмотра.')};$('tools').append(el)}function place(x,y){if(!localResidents().length)return msg('В убежище нет жителей.');if(x<0||x>=W||y<0||y>=H)return;let b=state.buildings.find(b=>b.x===x&&b.y===y);if(selected==='remove'){if(!b||b.t==='hq')return msg('Этот объект нельзя убрать.');state.buildings=state.buildings.filter(q=>q!==b);msg('Объект разобран.');return update()}const error=construct(state,{x,y,t:selected,rot:preview?.rot||0});
+function update(){renderUI();draw();save()}for(let [t,d] of Object.entries(defs)){let el=document.createElement('button');el.className='tool';el.dataset.t=t;el.innerHTML=`<span>${d.icon}</span>${d.name}<small>${d.cost[0]?'🥫'+d.cost[0]+' ':''}${d.cost[1]?'🪵'+d.cost[1]+' ':''}${d.cost[2]?'⚙️'+d.cost[2]:''}</small>`;el.onclick=()=>{selected=t;preview=null;syncPreview();renderUI();msg('Выбрано: '+d.name+'. Нажми на клетку для предпросмотра.')};$('tools').append(el)}function place(x,y){if(!localResidents().length)return msg('В убежище нет жителей.');if(x<0||x>=W||y<0||y>=H)return;let b=state.buildings.find(b=>covers(b,x,y));if(selected==='remove'){if(!b||b.t==='hq')return msg('Этот объект нельзя убрать.');state.buildings=state.buildings.filter(q=>q!==b);msg('Объект разобран.');return update()}const error=construct(state,{x,y,t:selected,rot:preview?.rot||0});
 if(error){msg(error);return false}
 msg('Строительство: '+defs[selected].name);update();return true}
-function syncPreview(){let el=$('placement');el.hidden=!preview;const reason=preview?constructionError(state,preview):'';$('confirm').disabled=!!reason;if(reason)msg(reason);if(preview)$('placementlabel').textContent=defs[preview.t].name+' · '+(preview.x+1)+','+(preview.y+1);draw()}
+function syncPreview(){let el=$('placement');el.hidden=!preview;const reason=preview?.source?placementError(state,preview,preview.source):preview?constructionError(state,preview):'';$('confirm').textContent=preview?.source?'✓ Переместить':'✓ Построить';$('confirm').disabled=!!reason;if(reason)msg(reason);if(preview)$('placementlabel').textContent=(defs[preview.t]?.name||'Штаб')+' · '+(preview.x+1)+','+(preview.y+1);draw()}
 $('rotate').onclick=()=>{if(preview){preview.rot=((preview.rot||0)+1)%2;syncPreview()}};
-$('cancel').onclick=()=>{preview=null;syncPreview()};
-$('confirm').onclick=()=>{if(preview&&place(preview.x,preview.y)){preview=null;syncPreview()}};
+$('cancel').onclick=()=>{if(preview?.source)return changeMapMode('view');preview=null;syncPreview()};
+$('confirm').onclick=()=>{
+ if(preview?.source){
+   if(!localResidents().length)return msg('В убежище нет жителей.');
+   const error=relocate(state,preview.source,preview);
+   if(error)return msg(error);
+   changeMapMode('view');update();msg('Здание перемещено.');return;
+ }
+ if(preview&&place(preview.x,preview.y)){preview=null;syncPreview()}};
 let movingGhost=false;
 C.addEventListener('wheel',e=>{
   e.preventDefault();
@@ -119,7 +155,7 @@ C.addEventListener('pointerdown',e=>{C.setPointerCapture(e.pointerId);pointers.s
 C.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size===2&&gesture){let a=[...pointers.values()],midX=(a[0].x+a[1].x)/2,midY=(a[0].y+a[1].y)/2;zoom=Math.max(.65,Math.min(2.6,gesture.zoom*pointerDistance()/Math.max(1,gesture.dist)));let r=C.getBoundingClientRect(),factor=800/r.width;panX=gesture.panX+(midX-gesture.midX)*factor;panY=gesture.panY+(midY-gesture.midY)*factor;draw()}else if(pointers.size===1&&downAt){if(Math.hypot(e.clientX-downAt.x,e.clientY-downAt.y)>6)gestureMoved=true;if(gestureMoved&&movingGhost&&preview){Object.assign(preview,hit(e));syncPreview()}else if(gestureMoved){const scale=800/C.getBoundingClientRect().width;panX=downAt.panX+(e.clientX-downAt.x)*scale;panY=downAt.panY+(e.clientY-downAt.y)*scale;draw()}}});
 // Pick the frontmost visible sprite before falling back to its ground cell.
 function inspectTap(e){const pos=worldPointerPosition(e);const b=scene.pick(pos.x,pos.y);if(b.x>=0&&b.y>=0&&b.x<W&&b.y<H)inspectCell(b.x,b.y)}
-C.addEventListener('pointerup',e=>{if(!gestureMoved&&pointers.size===1){let p=hit(e);if(window.mapMode==='view')inspectTap(e,p);else if(p.x>=0&&p.x<W&&p.y>=0&&p.y<H){if(selected==='remove')place(p.x,p.y);else{preview={...p,t:selected,rot:preview?.rot||0};syncPreview()}}}pointers.delete(e.pointerId);if(pointers.size<2)gesture=null;downAt=null});
+C.addEventListener('pointerup',e=>{if(!gestureMoved&&pointers.size===1){let p=hit(e);if(window.mapMode==='view')inspectTap(e,p);else if(p.x>=0&&p.x<W&&p.y>=0&&p.y<H){if(preview?.source){Object.assign(preview,p);syncPreview()}else if(selected==='remove')place(p.x,p.y);else{preview={...p,t:selected,rot:preview?.rot||0};syncPreview()}}}pointers.delete(e.pointerId);if(pointers.size<2)gesture=null;downAt=null});
 C.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);gesture=null;gestureMoved=true});const missions={sector:{label:'Разведка клетки',days:1,risk:.12,food:[0,10],wood:[2,10],metal:[0,4]},forest:{label:'Охота в лесу',days:1,risk:.12,food:[18,40],wood:[0,8],metal:[0,0]},scout:{label:'Разведка окрестностей',days:1,risk:.19,food:[0,12],wood:[5,18],metal:[0,5]},city:{label:'Поиск припасов в городе',days:2,risk:.42,food:[15,45],wood:[5,20],metal:[10,35]},farmstead:{label:'Заброшенная ферма',days:2,risk:.24,food:[15,30],wood:[8,24],metal:[0,8]},clinic:{label:'Медпункт',days:2,risk:.5,food:[0,8],wood:[0,4],metal:[8,20]},relay:{label:'Радиовышка',days:3,risk:.54,food:[0,8],wood:[0,10],metal:[10,24]}};
 function logEvent(text){state.log.unshift(text);state.log=state.log.slice(0,15)}
 function renderExpeditions(){$('missions').innerHTML=state.expeditions.length?state.expeditions.map(e=>'<div class="mission">'+(fieldActions[e.action]||missions[e.type].label)+(e.cell?' ('+e.cell.x+', '+e.cell.y+')':'')+' · '+e.ids.map(id=>state.settlers.find(p=>p.id===id)?.name).join(', ')+' · '+(e.arriveAt?'осталось '+Math.max(0,Math.ceil((e.arriveAt-Date.now())/60000))+' мин':'возвращение: день '+e.returnDay)+'</div>').join(''):'<small>Сейчас никто не в экспедиции.</small>';Array.from($('missions').querySelectorAll('.mission')).forEach((row,i)=>{const trip=state.expeditions[i];row.append(speedButton(()=>speedTrip(trip,true)))});$('expLog').innerHTML=state.log.length?state.log.map(t=>'<p>'+t+'</p>').join(''):'<small>Пока нет событий.</small>'}
@@ -387,6 +423,12 @@ function inspectCell(x,y){
       add('↗',b.t==='farm'?'Грядки':'Хозяйство',()=>openTab('farm'));add('♟','Назначения',()=>openTab('people'));
     }
   }
+  if(b)add('✥','Переместить',()=>{
+    if(!localResidents().length)return msg('В убежище нет жителей.');
+    changeMapMode('build');
+    preview={...b,source:b};
+    syncPreview();msg('Выбери место и подтверди перемещение.');
+  });
   const panel=$('objectPanel'),wheel=$('buildingWheel');
   const header=document.createElement('div'),name=document.createElement('strong'),close=document.createElement('button');
   header.className='objectHead';name.textContent=title;close.textContent='✕';close.setAttribute('aria-label','Закрыть');close.onclick=closeBuildingPanel;header.append(name,close);
@@ -418,7 +460,7 @@ function inspectCell(x,y){
   const ring=buildingSite?actions:[{icon:'ⓘ',label:'Сведения',run:showInfo},...actions.filter(a=>a.label!=='Сброс')];
   ring.forEach((a,i)=>{
     const btn=makeButton(a,true);if(!buildingSite&&i===0)btn.onclick=showInfo;
-    const angle=ring.length===1?-Math.PI/2:-Math.PI+i*Math.PI/(ring.length-1);
+    const angle=ring.length>3?-Math.PI/2+i*2*Math.PI/ring.length:ring.length===1?-Math.PI/2:-Math.PI+i*Math.PI/(ring.length-1);
     btn.style.left=(Math.cos(angle)*61)+'px';btn.style.top=(Math.sin(angle)*53)+'px';wheel.append(btn);
   });
   wheel.hidden=false;positionBuildingWheel();
@@ -584,6 +626,7 @@ let worldPan={x:0,y:0},worldScale=1;
 function worldHash(x,y){let n=Math.sin(x*127.1+y*311.7)*43758.5453;return n-Math.floor(n)}
 let worldBuildHits=[];
 function pendingBuild(cell){return state.expeditions.find(e=>e.action==='build'&&e.cell&&cellKey(e.cell)===cellKey(cell)&&(e.doneAt??e.arriveAt)>Date.now())}
+const openTerrain = new Set(['meadow','earth','field','road','urban']);
 function worldCanvasDraw(){
  const el=document.getElementById('worldmap'),canvas=el.querySelector('canvas');if(!canvas)return;
  const width=el.clientWidth,height=el.clientHeight,dpr=Math.min(2,window.devicePixelRatio||1);
@@ -603,11 +646,17 @@ function worldCanvasDraw(){
    tile(x,y,key==='road'?'#776f58':key==='urban'?'#505548':'#555c43');
    const img=sprites[key];
    if(img?.naturalWidth){
-     const height=th*img.naturalHeight/128;
-     c.drawImage(img,px-tw/2,py+th/2-height,tw,height);
+     if(openTerrain.has(key)){
+       c.drawImage(img,(x & 3)*256,(y & 3)*128,256,128,px-tw/2,py-th/2,tw,th);
+     }else{
+       const height=th*img.naturalHeight/128;
+       c.drawImage(img,px-tw/2,py+th/2-height,tw,height);
+     }
      c.strokeStyle='rgba(227,222,188,.34)';c.lineWidth=.75;c.stroke();
-   }else if(key==='urban'&&worldHash(x,y)>.55){
-     paintSprite(c,'warehouse',px,py,(12+worldHash(x+2,y)*12)*worldScale);
+   }
+   if(key==='urban'&&worldHash(x,y)>.55){
+     const variant=Math.floor(worldHash(x+17,y-11)*3);
+     paintSprite(c,'highrise-'+variant,px,py+th*.25,tw*(.49+worldHash(x+2,y)*.14));
    }
  }
  // Threat zones and selected route are rendered beneath interactive landmarks.
@@ -880,7 +929,7 @@ settleKitchenQueue();
 openTab('base');changeMapMode('view');
 new ResizeObserver(()=>{if(activeTab==='base')draw()}).observe(C);
 
-const scene=new Shelter(()=>({state,preview,zoom,panX,panY}),art);
+const scene=new Shelter(()=>({state,selectedBuilding,preview,zoom,panX,panY,buildType:preview?.source?.t??(window.mapMode==='build'&&selected!=='remove'?selected:null)}),art);
 const resolution=Math.min(3,Math.max(1,Math.ceil(C.getBoundingClientRect().width*(devicePixelRatio||1)/800)));
 new Phaser.Game({type:Phaser.CANVAS,canvas:C,width:800*resolution,height:640*resolution,backgroundColor:'#24342c',scene,scale:{mode:Phaser.Scale.NONE,autoRound:false},banner:false});
 C.style.removeProperty('width');C.style.removeProperty('height');
